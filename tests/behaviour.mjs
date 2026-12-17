@@ -1,0 +1,33 @@
+// node tests/behaviour.mjs <out dir> : 404s, pointer ripples, room morph, gallery, form, menu, snapping, fps, vitals
+import { chromium } from 'playwright';
+const out = process.argv[2], URL = process.env.URL || 'http://localhost:4337';
+const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+p.on('response', (r) => r.status() >= 400 && console.log('HTTP', r.status(), r.url())); p.on('pageerror', (e) => console.log('PAGEERR', e.message));
+let bytes = 0; p.on('response', async (r) => { bytes += Number(r.headers()['content-length'] || 0); });
+await p.addInitScript(() => { window.__v = { cls: 0, lcp: 0 }; new PerformanceObserver((l) => l.getEntries().forEach((e) => { if (!e.hadRecentInput) window.__v.cls += e.value; })).observe({ type: 'layout-shift', buffered: true }); new PerformanceObserver((l) => l.getEntries().forEach((e) => { window.__v.lcp = Math.round(e.startTime); window.__v.el = e.element?.tagName; })).observe({ type: 'largest-contentful-paint', buffered: true }); });
+await p.goto(URL); await p.waitForSelector('.pool-canvas[data-ready]'); await p.waitForTimeout(1500);
+console.log('vitals', JSON.stringify(await p.evaluate(() => window.__v)), 'initial KB', bytes >> 10);
+for (let i = 0; i < 14; i++) { await p.mouse.move(820 + i * 30, 700 + Math.sin(i) * 25); await p.waitForTimeout(60); }
+await p.mouse.click(1100, 720); await p.waitForTimeout(700);
+await p.locator('.pool').screenshot({ path: `${out}/hero-ripple.png` });
+const fps = () => p.evaluate(() => new Promise((r) => { let n = 0, t0 = performance.now(); const f = () => { n++; performance.now() - t0 > 1500 ? r(Math.round(n / 1.5)) : requestAnimationFrame(f); }; f(); }));
+console.log('fps hero', await fps());
+await p.mouse.move(500, 500); await p.mouse.wheel(0, 100); await p.waitForTimeout(650); await p.screenshot({ path: `${out}/mid-welcome.png` }); await p.waitForTimeout(1500); console.log('snap offset (0 = whole section)', await p.evaluate(() => Math.round(document.getElementById('welcome').getBoundingClientRect().top - 72)));
+await p.click('#site-nav a[href="#rooms"]'); await p.waitForTimeout(1500);
+await p.click('.room-list button:nth-child(5)'); await p.waitForTimeout(330); await p.screenshot({ path: `${out}/room-morph.png` }); await p.waitForTimeout(1200);
+console.log('room', await p.textContent('.room-detail h3'));
+await p.click('#site-nav a[href="#gallery"]'); await p.waitForTimeout(1700); const c0 = await p.textContent('.ring-caption');
+await p.mouse.move(900, 450); await p.mouse.down(); await p.mouse.move(300, 450, { steps: 12 }); await p.mouse.up(); await p.waitForTimeout(1200);
+console.log('gallery', c0, '->', await p.textContent('.ring-caption'), 'fps', await fps()); await p.screenshot({ path: `${out}/gallery2.png` });
+await p.focus('.ring-view'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(900); console.log('after ArrowRight', await p.textContent('.ring-caption'));
+await p.click('#site-nav a[href="#events"]'); await p.waitForTimeout(1700); await p.click('[data-ask="Wedding package"]'); await p.waitForTimeout(1600);
+console.log('ask ->', await p.evaluate(() => [location.hash, document.getElementById('message').value]));
+await p.click('button[value=whatsapp]'); console.log('errors', await p.locator('.err').allTextContents(), 'focus', await p.evaluate(() => document.activeElement.id));
+await p.fill('#name', 'Test'); await p.fill('#email', 'a@b.co'); const [pop] = await Promise.all([p.waitForEvent('popup'), p.click('button[value=whatsapp]')]); console.log('popup', pop.url().slice(0, 70)); await pop.close();
+await p.goBack(); await p.waitForTimeout(600); console.log('back ->', await p.evaluate(() => [location.hash, Math.round(document.getElementById('events').getBoundingClientRect().top - 72)]));
+console.log('cls total', await p.evaluate(() => window.__v.cls.toFixed(4)));
+console.log('underlines', await p.evaluate(() => [...document.querySelectorAll('*')].filter((e) => getComputedStyle(e).textDecorationLine.includes('underline')).length));
+const dead = await p.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.href)); console.log('dead anchors', dead);
+const r = await b.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' }); await r.goto(URL + '/#rates'); await r.waitForTimeout(1500); console.log('reduced motion deep link offset', await r.evaluate(() => Math.round(document.getElementById('rates').getBoundingClientRect().top - 72)));
+await b.close();
